@@ -272,6 +272,55 @@ class TelemetryAgent:
                 self.db.add(snap)
                 scanned += 1
 
+            # ---------- Azure Databricks clusters ----------
+            try:
+                workspaces = azure.list_databricks_workspaces()
+            except Exception as e:
+                logger.warning(f"Azure list_databricks_workspaces failed: {e}")
+                workspaces = []
+
+            for ws in workspaces:
+                if not ws.get("workspace_url"):
+                    continue
+                try:
+                    clusters = azure.list_databricks_clusters(
+                        ws["workspace_url"], ws["workspace_id"]
+                    )
+                except Exception as e:
+                    logger.warning(
+                        f"Azure list_databricks_clusters({ws.get('workspace_name')}) failed: {e}"
+                    )
+                    clusters = []
+
+                for c in clusters:
+                    snap = TelemetrySnapshot(
+                        provider="azure",
+                        account_id=subscription_id,
+                        region=ws.get("location"),
+                        resource_type="databricks_cluster",
+                        resource_id=c["cluster_id"],
+                        resource_name=c.get("cluster_name"),
+                        cpu_avg_pct=None,
+                        cpu_max_pct=None,
+                        extra_metrics={
+                            "resource_group": ws.get("resource_group"),
+                            "workspace_id": ws.get("workspace_id"),
+                            "workspace_name": ws.get("workspace_name"),
+                            "workspace_url": ws.get("workspace_url"),
+                            "node_type_id": c.get("node_type_id"),
+                            "num_workers": c.get("num_workers"),
+                            "autoscale_min_workers": c.get("autoscale_min_workers"),
+                            "autoscale_max_workers": c.get("autoscale_max_workers"),
+                            "spark_version": c.get("spark_version"),
+                            "state": c.get("state"),
+                            "autotermination_minutes": c.get("autotermination_minutes"),
+                        },
+                        window_start=now,
+                        window_end=now,
+                    )
+                    self.db.add(snap)
+                    scanned += 1
+
             # Cost
             try:
                 cost_rows = azure.get_daily_cost_by_service(days=30)
@@ -305,9 +354,90 @@ class TelemetryAgent:
         events: List[AnomalyEvent] = []
         events.extend(self._detect_idle_resources(provider))
         events.extend(self._detect_cost_spikes(provider))
+        events.extend(self._detect_databricks_idle_clusters(provider))
         for e in events:
             self.db.add(e)
         self.db.commit()
+        return events
+
+    def _detect_databricks_idle_clusters(self, provider: str | None) -> List[AnomalyEvent]:
+        """
+        Flag Azure Databricks clusters that are a FinOps waste risk:
+        - RUNNING with no autotermination configured (the #1 cause of runaway
+          Databricks spend — a cluster left up costs money 24/7), or
+        - RUNNING with a very long autotermination window (>= 4 hours).
+        """
+        if provider not in (None, "all", "azure"):
+            return []
+
+        events: List[AnomalyEvent] = []
+        cutoff = datetime.now(timezone.utc) - timedelta(days=1)
+        snaps = (
+            self.db.query(TelemetrySnapshot)
+            .filter(
+                TelemetrySnapshot.provider == "azure",
+                TelemetrySnapshot.resource_type == "databricks_cluster",
+                TelemetrySnapshot.collected_at >= cutoff,
+            )
+            .all()
+        )
+        seen = set()
+        for snap in snaps:
+            if snap.resource_id in seen:
+                continue
+            seen.add(snap.resource_id)
+
+            existing = self.db.query(AnomalyEvent).filter(
+                AnomalyEvent.resource_id == snap.resource_id,
+                AnomalyEvent.anomaly_type == "databricks_idle_cluster",
+                AnomalyEvent.resolved_at.is_(None),
+            ).first()
+            if existing:
+                continue
+
+            extra = snap.extra_metrics or {}
+            state = (extra.get("state") or "").upper()
+            autoterm = extra.get("autotermination_minutes")
+
+            if state != "RUNNING":
+                continue
+            if autoterm and autoterm <= 60:
+                continue  # already terminates aggressively — not a waste risk
+
+            events.append(AnomalyEvent(
+                provider="azure",
+                account_id=snap.account_id,
+                anomaly_type="databricks_idle_cluster",
+                severity="high" if not autoterm else "medium",
+                resource_id=snap.resource_id,
+                resource_type="databricks_cluster",
+                title=f"Databricks cluster running without safe auto-termination: {snap.resource_name}",
+                description=(
+                    "This cluster is RUNNING with "
+                    + (
+                        "no autotermination configured — it will keep billing "
+                        "indefinitely once idle."
+                        if not autoterm
+                        else f"a {autoterm}-minute autotermination window, "
+                        "longer than the recommended idle cutoff."
+                    )
+                ),
+                metric_value=float(autoterm) if autoterm else 0.0,
+                baseline_value=60.0,
+                details={
+                    "region": snap.region,
+                    "cluster_id": snap.resource_id,
+                    "cluster_name": snap.resource_name,
+                    "workspace_id": extra.get("workspace_id"),
+                    "workspace_name": extra.get("workspace_name"),
+                    "workspace_url": extra.get("workspace_url"),
+                    "resource_group": extra.get("resource_group"),
+                    "node_type_id": extra.get("node_type_id"),
+                    "num_workers": extra.get("num_workers"),
+                    "spark_version": extra.get("spark_version"),
+                    "autotermination_minutes": autoterm,
+                },
+            ))
         return events
 
     def _detect_idle_resources(self, provider: str | None) -> List[AnomalyEvent]:

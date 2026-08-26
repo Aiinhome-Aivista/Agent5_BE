@@ -52,13 +52,27 @@ def _shape(rule: dict) -> dict:
         "updated_at": md.get("updated_at"),
         "approved_by": md.get("approved_by"),
         "approved_at": md.get("approved_at"),
+        # Present only for rules auto-generated from a successful execution —
+        # lets the UI render the "executed recommendations/rules" history.
+        "recommendation_id": md.get("recommendation_id"),
+        "action_history_id": md.get("action_history_id"),
+        "action_type": md.get("action_type"),
+        "resource_group_name": md.get("resource_group_name"),
+        "resource_group_id": md.get("resource_group_id"),
+        "realized_savings_usd": md.get("realized_savings_usd"),
+        "executed_by": md.get("executed_by"),
+        "executed_at": md.get("executed_at"),
     }
 
 
 # --------- Endpoints ---------
 
 @router.get("")
-def list_rules(status: Optional[str] = None, provider: Optional[str] = None):
+def list_rules(
+    status: Optional[str] = None,
+    provider: Optional[str] = None,
+    source: Optional[str] = None,
+):
     """List all rules in the dynamic rulebook."""
     vs = get_vector_store()
     rules = [_shape(r) for r in vs.list_playbooks()]
@@ -66,8 +80,26 @@ def list_rules(status: Optional[str] = None, provider: Optional[str] = None):
         rules = [r for r in rules if r["status"] == status]
     if provider and provider != "all":
         rules = [r for r in rules if r["provider"] in (provider, "any")]
+    if source:
+        rules = [r for r in rules if r["source"] == source]
     rules.sort(key=lambda r: (r["status"] != "draft", r["title"].lower()))
     return {"rules": rules, "total": len(rules)}
+
+
+@router.get("/history/executed")
+def rule_history(provider: Optional[str] = None, limit: int = 200):
+    """
+    History of rules auto-generated from successfully executed
+    recommendations — i.e. "what has actually been applied", as opposed to
+    the full rulebook (which also holds manually-authored/draft rules).
+    """
+    vs = get_vector_store()
+    rules = [_shape(r) for r in vs.list_playbooks()]
+    rules = [r for r in rules if r["source"] == "execution"]
+    if provider and provider != "all":
+        rules = [r for r in rules if r["provider"] in (provider, "any")]
+    rules.sort(key=lambda r: r.get("executed_at") or "", reverse=True)
+    return {"rules": rules[:limit], "total": len(rules)}
 
 
 @router.get("/{rule_id}")

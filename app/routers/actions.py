@@ -1,4 +1,5 @@
 """Action history router — list executed actions, rollback support."""
+from datetime import timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from typing import Optional
@@ -7,7 +8,9 @@ from loguru import logger
 from app.database import get_db
 from app.models.action_history import ActionHistory
 from app.models.recommendation import Recommendation
+from app.models.cloud_account import CloudAccount
 from app.agents.action_agent import ActionExecutorAgent
+from app.services.azure_service import AzureService, azure_service_from_account
 
 router = APIRouter(prefix="/api/actions", tags=["actions"])
 
@@ -28,6 +31,9 @@ def _serialize(a: ActionHistory, full: bool = False) -> dict:
         "started_at": a.started_at,
         "completed_at": a.completed_at,
         "error_message": a.error_message,
+        # Deep link so an operator can verify the execution independently,
+        # directly in the Azure Portal's own Activity Log.
+        "azure_portal_activity_log_url": a.azure_portal_activity_log_url,
     }
     if full:
         base.update({
@@ -63,6 +69,44 @@ def get_action(action_id: int, db: Session = Depends(get_db)):
     if not action:
         raise HTTPException(status_code=404, detail="Action not found")
     return _serialize(action, full=True)
+
+
+@router.get("/{action_id}/azure-log")
+def get_action_azure_log(action_id: int, db: Session = Depends(get_db)):
+    """
+    Fetch the real Azure Monitor Activity Log entries for this execution's
+    resource, in the time window the action ran — lets an operator verify
+    what happened directly against Azure's own audit trail, not just our DB.
+    """
+    action = db.query(ActionHistory).filter(ActionHistory.id == action_id).first()
+    if not action:
+        raise HTTPException(status_code=404, detail="Action not found")
+    if action.provider != "azure":
+        raise HTTPException(status_code=400, detail="Azure activity log is only available for Azure actions")
+    if not action.resource_id:
+        raise HTTPException(status_code=400, detail="Action has no associated resource id")
+
+    account = (
+        db.query(CloudAccount)
+        .filter(CloudAccount.provider == "azure", CloudAccount.account_identifier == action.account_id)
+        .first()
+    )
+    if not account:
+        raise HTTPException(status_code=404, detail=f"Azure subscription {action.account_id} not registered")
+
+    azure = azure_service_from_account(account)
+    start = action.started_at - timedelta(minutes=5)
+    end = (action.completed_at or action.started_at) + timedelta(minutes=15)
+    entries = azure.get_activity_log_for_resource(action.resource_id, start, end)
+
+    return {
+        "action_id": action.id,
+        "resource_id": action.resource_id,
+        "window_start": start,
+        "window_end": end,
+        "portal_url": AzureService.activity_log_portal_url(action.resource_id),
+        "entries": entries,
+    }
 
 
 @router.post("/{action_id}/rollback")

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import requests
 from typing import Any, Dict, List, Optional
 
 from mistralai import Mistral
@@ -54,9 +55,43 @@ class MistralService:
         Run a chat completion.
         Returns {content, usage, model}.
         """
-        self._require_client()
         model = self.model_frontier if tier == "frontier" else self.model_efficient
 
+        if settings.MODE.lower() == "local":
+            model = settings.MISTRAL_LOCAL_MODEL or model
+            payload = {
+                "model": model,
+                "messages": messages,
+                "stream": False,
+                "options": {
+                    "temperature": temperature,
+                    "num_predict": max_tokens
+                }
+            }
+            if response_format_json:
+                payload["format"] = "json"
+
+            if not settings.MISTRAL_LOCAL_URL:
+                raise ValueError("MISTRAL_LOCAL_URL is required when MODE is local")
+
+            try:
+                resp = requests.post(settings.MISTRAL_LOCAL_URL, json=payload, timeout=60)
+                resp.raise_for_status()
+                data = resp.json()
+                content = data.get("message", {}).get("content", "")
+                
+                usage = {
+                    "prompt_tokens": data.get("prompt_eval_count", 0),
+                    "completion_tokens": data.get("eval_count", 0),
+                    "total_tokens": data.get("prompt_eval_count", 0) + data.get("eval_count", 0),
+                }
+                logger.info(f"Local Mistral [{model}] usage={usage}")
+                return {"content": content, "usage": usage, "model": model}
+            except Exception as e:
+                logger.error(f"Local Mistral chat failed: {e}")
+                raise
+
+        self._require_client()
         kwargs: Dict[str, Any] = {
             "model": model,
             "messages": messages,
