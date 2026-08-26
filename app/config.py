@@ -47,10 +47,13 @@ class Settings(BaseSettings):
     AZURE_SUBSCRIPTION_ID: Optional[str] = None
 
     # ----- Mistral -----
+    MODE: str = "Cloud"
     MISTRAL_API_KEY: Optional[str] = None
     MISTRAL_MODEL_FRONTIER: str = "mistral-large-latest"
     MISTRAL_MODEL_EFFICIENT: str = "mistral-small-latest"
     MISTRAL_EMBED_MODEL: str = "mistral-embed"
+    MISTRAL_LOCAL_URL: Optional[str] = None
+    MISTRAL_LOCAL_MODEL: Optional[str] = None
 
     # ----- ChromaDB -----
     CHROMA_PERSIST_DIR: str = "./chroma_data"
