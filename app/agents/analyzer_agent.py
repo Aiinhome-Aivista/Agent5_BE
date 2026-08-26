@@ -19,6 +19,7 @@ from app.models.telemetry import AnomalyEvent, TelemetrySnapshot
 from app.models.recommendation import Recommendation
 from app.services.mistral_service import mistral_service
 from app.services.vector_store import get_vector_store
+from app.services.azure_service import AzureService
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +137,10 @@ Produce the recommendation JSON object now."""
             return None
 
         # 4. Validate and persist Recommendation
+        payload = parsed.get("payload") or {}
+        rg_name, rg_id = self._resolve_resource_group(anomaly, payload)
+        databricks_info = self._resolve_databricks_info(anomaly, payload)
+
         rec = Recommendation(
             provider=anomaly.provider,
             account_id=anomaly.account_id,
@@ -151,8 +156,11 @@ Produce the recommendation JSON object now."""
             confidence_score=float(parsed.get("confidence_score", 0.5) or 0.5),
             rollback_plan=str(parsed.get("rollback_plan", "")),
             rationale=str(parsed.get("rationale", "")),
-            payload=parsed.get("payload") or {},
+            payload=payload,
             source_anomaly_id=anomaly.id,
+            resource_group_name=rg_name,
+            resource_group_id=rg_id,
+            databricks_info=databricks_info,
             status="pending",
         )
         self.db.add(rec)
@@ -183,6 +191,52 @@ Produce the recommendation JSON object now."""
             if rec:
                 produced.append(rec)
         return produced
+
+    @staticmethod
+    def _resolve_resource_group(anomaly: AnomalyEvent, payload: Dict[str, Any]):
+        """
+        Derive the Azure Resource Group name + full ARM id for a recommendation,
+        so the UI can show which Resource Group it belongs to without the LLM
+        having to get ARM id formatting right in its JSON output.
+        """
+        if anomaly.provider != "azure":
+            return None, None
+
+        details = anomaly.details or {}
+        rg_name = (
+            payload.get("resource_group")
+            or details.get("resource_group")
+            or (details.get("extra") or {}).get("resource_group")
+        )
+        if not rg_name and anomaly.resource_id:
+            rg_name = AzureService._rg_from_id(anomaly.resource_id)
+        if not rg_name:
+            return None, None
+
+        rg_id = f"/subscriptions/{anomaly.account_id}/resourceGroups/{rg_name}"
+        return rg_name, rg_id
+
+    @staticmethod
+    def _resolve_databricks_info(anomaly: AnomalyEvent, payload: Dict[str, Any]):
+        """
+        Carry Azure Databricks cluster context from the anomaly (captured at
+        detection time by TelemetryAgent) onto the recommendation, so the UI
+        can show the associated cluster without re-querying Databricks.
+        """
+        if (anomaly.resource_type or "") != "databricks_cluster":
+            return None
+        details = anomaly.details or {}
+        return {
+            "cluster_id": details.get("cluster_id") or anomaly.resource_id,
+            "cluster_name": details.get("cluster_name"),
+            "workspace_id": details.get("workspace_id"),
+            "workspace_name": details.get("workspace_name"),
+            "workspace_url": details.get("workspace_url"),
+            "node_type_id": details.get("node_type_id"),
+            "num_workers": details.get("num_workers"),
+            "spark_version": details.get("spark_version"),
+            "autotermination_minutes": details.get("autotermination_minutes"),
+        }
 
     @staticmethod
     def _build_rag_query(anomaly: AnomalyEvent) -> str:

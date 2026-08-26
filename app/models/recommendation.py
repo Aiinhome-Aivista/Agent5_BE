@@ -28,6 +28,20 @@ class Recommendation(Base):
     rationale = Column(Text, nullable=True)  # LLM rationale + citations
     payload = Column(JSON, nullable=True)  # Action params
 
+    # ---- Azure resource grouping (displayed in UI per-recommendation) ----
+    resource_group_name = Column(String(255), nullable=True, index=True)
+    resource_group_id = Column(String(600), nullable=True)
+
+    # ---- Azure Databricks association (when the recommendation targets a
+    # Databricks cluster). Kept as a single JSON blob so we can carry the
+    # workspace + cluster shape without a schema migration per new field. ----
+    # Shape: {
+    #   "workspace_id": str, "workspace_name": str, "workspace_url": str,
+    #   "cluster_id": str, "cluster_name": str, "node_type_id": str,
+    #   "num_workers": int, "spark_version": str, "state": str
+    # }
+    databricks_info = Column(JSON, nullable=True)
+
     status = Column(
         String(30), default="pending", nullable=False, index=True
     )  # pending, approved, rejected, executed, failed, expired

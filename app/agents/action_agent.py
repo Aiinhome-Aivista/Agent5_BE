@@ -126,6 +126,9 @@ class ActionExecutorAgent:
                 )
                 # Save to episodic memory for future learning
                 self._record_episodic(rec, history, success=True)
+                # Promote the executed recommendation into the live Rule Book
+                # so future scans reason over what's already proven to work.
+                self._add_rule_from_recommendation(rec, history)
             self.db.commit()
             self.db.refresh(history)
             return history
@@ -226,6 +229,52 @@ class ActionExecutorAgent:
             ah.error_message = (ah.error_message or "") + f" | rollback_error: {e}"
             self.db.commit()
             raise
+
+    # ============ RULE BOOK ============
+
+    def _add_rule_from_recommendation(self, rec: Recommendation, ah: ActionHistory) -> None:
+        """
+        Auto-add the executed recommendation to the dynamic Rule Book
+        (ChromaDB playbooks collection) as an approved rule, so agents pick
+        it up via RAG on future scans, and so the Rulebook UI can surface a
+        history of what has actually been executed.
+
+        Best-effort: never raises — a rulebook write failure must not roll
+        back or fail the (already-succeeded) execution.
+        """
+        try:
+            content = (
+                f"{rec.title}\n\n"
+                f"{rec.description or ''}\n\n"
+                f"Action: {rec.action_type} on {rec.provider}"
+                f"{':' + rec.resource_type if rec.resource_type else ''}"
+                f"{' (' + rec.resource_id + ')' if rec.resource_id else ''}.\n"
+                f"Rationale: {rec.rationale or ''}\n"
+                f"Rollback plan: {rec.rollback_plan or ''}\n"
+                f"Realized savings: ${ah.realized_savings_usd or 0}/mo."
+            )
+            metadata = {
+                "title": f"[Executed] {rec.title}"[:200],
+                "provider": rec.provider,
+                "resource_type": rec.resource_type or "any",
+                "category": "auto_generated_from_execution",
+                "status": "approved",
+                "source": "execution",
+                "recommendation_id": rec.id,
+                "action_history_id": ah.id,
+                "action_type": rec.action_type,
+                "resource_group_name": rec.resource_group_name,
+                "resource_group_id": rec.resource_group_id,
+                "realized_savings_usd": float(ah.realized_savings_usd or 0.0),
+                "executed_by": ah.actor,
+                "executed_at": (rec.executed_at or datetime.utcnow()).isoformat(),
+                "approved_by": "system:auto-rule-from-execution",
+                "approved_at": datetime.utcnow().isoformat(),
+                "updated_at": datetime.utcnow().isoformat(),
+            }
+            self.vs.add_playbook(content, metadata)
+        except Exception as e:
+            logger.warning(f"Failed to auto-add rule for recommendation {rec.id}: {e}")
 
     # ============ MEMORY ============
 

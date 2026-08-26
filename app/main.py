@@ -19,6 +19,7 @@ from app.routers import (
     login,
     upload,
     rules,
+    databricks,
 )
 
 # Configure loguru
@@ -97,6 +98,7 @@ app.include_router(accounts.router)
 app.include_router(login.router)
 app.include_router(upload.router)
 app.include_router(rules.router)
+app.include_router(databricks.router)
 
 
 @app.get("/")

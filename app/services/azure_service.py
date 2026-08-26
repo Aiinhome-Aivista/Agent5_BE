@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 from typing import Any, Dict, List, Optional
 
+import requests
 from azure.identity import ClientSecretCredential, DefaultAzureCredential
 from azure.mgmt.compute import ComputeManagementClient
 # from azure.mgmt.resource import ResourceManagementClient, SubscriptionClient
@@ -46,17 +48,28 @@ _RETRY = retry(
 
 
 class AzureService:
+    # Well-known first-party AAD application ID for the Azure Databricks
+    # control-plane API. Used to mint a Databricks-scoped AAD token from the
+    # service principal credential (Azure AD app-only auth for Databricks).
+    DATABRICKS_AAD_RESOURCE_ID = "2ff814a6-3304-4ab8-85cb-cd0e6f879c1d"
+
     def __init__(
         self,
         tenant_id: Optional[str] = None,
         client_id: Optional[str] = None,
         client_secret: Optional[str] = None,
         subscription_id: Optional[str] = None,
+        databricks_pat: Optional[str] = None,
     ):
         self.tenant_id = tenant_id or settings.AZURE_TENANT_ID
         self.client_id = client_id or settings.AZURE_CLIENT_ID
         self.client_secret = client_secret or settings.AZURE_CLIENT_SECRET
         self.subscription_id = subscription_id or settings.AZURE_SUBSCRIPTION_ID
+        # Optional personal access token — used as a simpler alternative to
+        # the AAD service-principal exchange when calling the Databricks
+        # workspace REST API (some workspaces don't have the SP provisioned
+        # as a Databricks user/admin).
+        self.databricks_pat = databricks_pat
 
         if self.tenant_id and self.client_id and self.client_secret:
             self.credential = ClientSecretCredential(
@@ -310,6 +323,151 @@ class AzureService:
         return {"success": True, "dry_run": False, "status": poller.status(),
                 "new_size": new_size}
 
+    # ---------- Azure Databricks ----------
+    @_RETRY
+    def list_databricks_workspaces(self) -> List[Dict[str, Any]]:
+        """
+        List every Azure Databricks workspace (Microsoft.Databricks/workspaces)
+        in the subscription via the generic Resource API, enriched with the
+        workspace URL needed to call the Databricks REST API.
+        """
+        rc = self._resource()
+        out: List[Dict[str, Any]] = []
+        try:
+            for r in rc.resources.list(
+                filter="resourceType eq 'Microsoft.Databricks/workspaces'"
+            ):
+                workspace_url = None
+                try:
+                    props = rc.resources.get_by_id(
+                        r.id, api_version="2018-04-01"
+                    ).properties or {}
+                    workspace_url = props.get("workspaceUrl")
+                except Exception as e:
+                    logger.warning(f"Could not fetch workspaceUrl for {r.id}: {e}")
+                out.append({
+                    "workspace_id": r.id,
+                    "workspace_name": r.name,
+                    "location": r.location,
+                    "resource_group": self._rg_from_id(r.id),
+                    "workspace_url": (
+                        f"https://{workspace_url}" if workspace_url else None
+                    ),
+                    "tags": dict(r.tags) if r.tags else {},
+                })
+        except Exception as e:
+            logger.warning(f"list_databricks_workspaces failed: {e}")
+        return out
+
+    def _databricks_auth_headers(self, workspace_resource_id: str) -> Dict[str, str]:
+        """
+        Build auth headers for the Databricks workspace REST API.
+
+        Prefers a PAT (simplest, most reliable) when one has been configured
+        for the account. Otherwise falls back to the AAD service-principal
+        dual-token exchange Azure Databricks expects for AAD app-only auth:
+        a Databricks-scoped token plus a management-plane token, alongside
+        the workspace's ARM resource id.
+        """
+        if self.databricks_pat:
+            return {"Authorization": f"Bearer {self.databricks_pat}"}
+
+        databricks_token = self.credential.get_token(
+            f"{self.DATABRICKS_AAD_RESOURCE_ID}/.default"
+        ).token
+        mgmt_token = self.credential.get_token(
+            "https://management.core.windows.net/.default"
+        ).token
+        return {
+            "Authorization": f"Bearer {databricks_token}",
+            "X-Databricks-Azure-SP-Management-Token": mgmt_token,
+            "X-Databricks-Azure-Workspace-Resource-Id": workspace_resource_id,
+        }
+
+    def list_databricks_clusters(
+        self, workspace_url: str, workspace_resource_id: str
+    ) -> List[Dict[str, Any]]:
+        """
+        List clusters for a single Databricks workspace via its REST API
+        (GET /api/2.0/clusters/list). Returns [] with a logged warning on
+        auth/network failure rather than raising, so one bad workspace
+        doesn't blank out the whole clusters view.
+        """
+        try:
+            headers = self._databricks_auth_headers(workspace_resource_id)
+            resp = requests.get(
+                f"{workspace_url.rstrip('/')}/api/2.0/clusters/list",
+                headers=headers,
+                timeout=20,
+            )
+            resp.raise_for_status()
+            clusters = resp.json().get("clusters", [])
+        except Exception as e:
+            logger.warning(f"list_databricks_clusters({workspace_url}) failed: {e}")
+            return []
+
+        out: List[Dict[str, Any]] = []
+        for c in clusters:
+            autoscale = c.get("autoscale") or {}
+            out.append({
+                "cluster_id": c.get("cluster_id"),
+                "cluster_name": c.get("cluster_name"),
+                "node_type_id": c.get("node_type_id"),
+                "driver_node_type_id": c.get("driver_node_type_id"),
+                "num_workers": c.get("num_workers"),
+                "autoscale_min_workers": autoscale.get("min_workers"),
+                "autoscale_max_workers": autoscale.get("max_workers"),
+                "spark_version": c.get("spark_version"),
+                "state": c.get("state"),
+                "state_message": c.get("state_message"),
+                "creator_user_name": c.get("creator_user_name"),
+                "autotermination_minutes": c.get("autotermination_minutes"),
+            })
+        return out
+
+    # ---------- Activity log (execution verification) ----------
+    @_RETRY
+    def get_activity_log_for_resource(
+        self, resource_id: str, start: datetime, end: datetime
+    ) -> List[Dict[str, Any]]:
+        """
+        Fetch Azure Monitor Activity Log entries for a specific resource in a
+        time window — used to let an operator verify an executed action
+        directly against Azure's own audit log, independent of our DB.
+        """
+        mc = self._monitor()
+        filter_str = (
+            f"eventTimestamp ge '{start.isoformat()}' and "
+            f"eventTimestamp le '{end.isoformat()}' and "
+            f"resourceUri eq '{resource_id}'"
+        )
+        out: List[Dict[str, Any]] = []
+        try:
+            for e in mc.activity_logs.list(filter=filter_str):
+                out.append({
+                    "event_name": (e.event_name.localized_value if e.event_name else None),
+                    "operation_name": (e.operation_name.localized_value if e.operation_name else None),
+                    "status": (e.status.localized_value if e.status else None),
+                    "sub_status": (e.sub_status.localized_value if e.sub_status else None),
+                    "caller": e.caller,
+                    "event_timestamp": e.event_timestamp,
+                    "resource_id": e.resource_id,
+                    "level": str(e.level) if e.level else None,
+                })
+        except Exception as e:
+            logger.warning(f"get_activity_log_for_resource({resource_id}) failed: {e}")
+        return out
+
+    @staticmethod
+    def activity_log_portal_url(resource_id: Optional[str]) -> Optional[str]:
+        """Deep link into the Azure Portal Activity Log blade for a resource."""
+        if not resource_id:
+            return None
+        return (
+            "https://portal.azure.com/#view/Microsoft_Azure_ActivityLog/"
+            f"ActivityLogBlade/resourceId/{quote(resource_id, safe='')}"
+        )
+
     # ---------- helpers ----------
     @staticmethod
     def _rg_from_id(resource_id: Optional[str]) -> Optional[str]:
@@ -363,4 +521,5 @@ def azure_service_from_account(account) -> "AzureService":
         client_id=decrypt(account.azure_client_id_enc),
         client_secret=decrypt(account.azure_client_secret_enc),
         subscription_id=account.account_identifier,
+        databricks_pat=decrypt(getattr(account, "azure_databricks_token_enc", None)),
     )

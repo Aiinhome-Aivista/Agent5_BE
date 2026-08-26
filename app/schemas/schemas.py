@@ -101,6 +101,9 @@ class RecommendationOut(BaseModel):
     rollback_plan: Optional[str]
     rationale: Optional[str]
     scale_suggestion: Optional[str] = None
+    resource_group_name: Optional[str] = None
+    resource_group_id: Optional[str] = None
+    databricks_info: Optional[Dict[str, Any]] = None
     status: str
     created_at: datetime
     approved_at: Optional[datetime]
@@ -129,6 +132,7 @@ class ActionHistoryOut(BaseModel):
     realized_savings_usd: Optional[float]
     started_at: datetime
     completed_at: Optional[datetime]
+    azure_portal_activity_log_url: Optional[str] = None
 
 
 # --------- Chat ---------

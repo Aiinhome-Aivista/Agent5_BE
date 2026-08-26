@@ -1,4 +1,5 @@
 """Action history — audit trail of every executed optimization."""
+from urllib.parse import quote
 from sqlalchemy import Column, Integer, String, Float, DateTime, JSON, Text, ForeignKey
 from sqlalchemy.sql import func
 from app.database import Base
@@ -31,3 +32,17 @@ class ActionHistory(Base):
 
     started_at = Column(DateTime, server_default=func.now(), nullable=False)
     completed_at = Column(DateTime, nullable=True)
+
+    @property
+    def azure_portal_activity_log_url(self) -> str | None:
+        """
+        Deep link into the Azure Portal's Activity Log blade, pre-filtered to
+        this resource, so an operator can verify the execution independently
+        of our own audit trail.
+        """
+        if self.provider != "azure" or not self.resource_id:
+            return None
+        return (
+            "https://portal.azure.com/#view/Microsoft_Azure_ActivityLog/"
+            f"ActivityLogBlade/resourceId/{quote(self.resource_id, safe='')}"
+        )

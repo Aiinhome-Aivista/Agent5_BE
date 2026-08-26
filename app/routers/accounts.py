@@ -44,6 +44,10 @@ class AzureCredentials(BaseModel):
     client_id: str = Field(..., min_length=10, max_length=64)
     client_secret: str = Field(..., min_length=4, max_length=256)
     subscription_id: str = Field(..., min_length=10, max_length=64)
+    # Optional — only needed if the service principal above hasn't been
+    # added as a Databricks workspace user/admin. When provided, it's used
+    # as a Bearer token straight against the Databricks REST API.
+    databricks_token: Optional[str] = Field(default=None, max_length=512)
 
 
 class TestPayload(BaseModel):
@@ -105,6 +109,7 @@ def _to_out(a: CloudAccount) -> dict:
         "last_scanned_at": a.last_scanned_at,
         "created_at": a.created_at,
         "has_credentials": has_creds,
+        "has_databricks_token": bool(getattr(a, "azure_databricks_token_enc", None)),
     }
 
 
@@ -245,6 +250,7 @@ def create_account(payload: CreateAccountPayload, db: Session = Depends(get_db))
             azure_tenant_id_enc=encrypt(payload.azure.tenant_id),
             azure_client_id_enc=encrypt(payload.azure.client_id),
             azure_client_secret_enc=encrypt(payload.azure.client_secret),
+            azure_databricks_token_enc=encrypt(payload.azure.databricks_token),
             last_test_status="ok",
             last_test_message=f"Subscription: {test.get('display_name')}",
             last_tested_at=datetime.utcnow(),
@@ -303,6 +309,8 @@ def update_account(account_id: int, payload: UpdateAccountPayload, db: Session =
         acc.azure_client_id_enc = encrypt(payload.azure.client_id)
         acc.azure_client_secret_enc = encrypt(payload.azure.client_secret)
         acc.account_identifier = payload.azure.subscription_id
+        if payload.azure.databricks_token is not None:
+            acc.azure_databricks_token_enc = encrypt(payload.azure.databricks_token)
         acc.last_test_status = "ok"
         acc.last_test_message = "Credentials rotated"
         acc.last_tested_at = datetime.utcnow()

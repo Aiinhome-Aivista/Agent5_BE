@@ -28,6 +28,12 @@ class CloudAccount(Base):
     azure_client_id_enc = Column(Text, nullable=True)
     azure_client_secret_enc = Column(Text, nullable=True)
 
+    # ---- Optional Azure Databricks PAT (encrypted) ----
+    # Used to call the Databricks REST API for cluster inventory when the
+    # service principal above isn't (or can't be) added as a Databricks
+    # workspace user. Falls back to an AAD-token exchange when absent.
+    azure_databricks_token_enc = Column(Text, nullable=True)
+
     # ---- Health snapshot ----
     last_test_status = Column(String(20), nullable=True)   # 'ok' | 'error' | 'unknown'
     last_test_message = Column(Text, nullable=True)
