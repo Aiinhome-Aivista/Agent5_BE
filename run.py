@@ -3,9 +3,8 @@
 import os
 import uvicorn
 
-
-# Custom port from environment variable
-PORT = int(os.getenv("PORT", 5000))
+# Custom port from environment variable-----------------------------------------
+PORT = int(os.getenv("PORT", 3004))
 
 if __name__ == "__main__":
     uvicorn.run(

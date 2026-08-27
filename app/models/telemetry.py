@@ -68,3 +68,6 @@ class AnomalyEvent(Base):
     details = Column(JSON, nullable=True)
     detected_at = Column(DateTime, server_default=func.now(), nullable=False, index=True)
     resolved_at = Column(DateTime, nullable=True)
+    jira_issue_key = Column(String(50), nullable=True)
+    jira_issue_url = Column(String(500), nullable=True)
+

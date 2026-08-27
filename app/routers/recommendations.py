@@ -110,6 +110,7 @@ from app.schemas.schemas import (
     RecommendationDecision,
     ActionHistoryOut,
 )
+from app.services.mistral_service import mistral_service
 
 router = APIRouter(
     prefix="/api/recommendations",
@@ -414,3 +415,51 @@ def execute_recommendation(
             status_code=400,
             detail=str(e)
         )
+
+
+@router.post("/{rec_id}/terraform")
+def generate_terraform(
+    rec_id: int,
+    db: Session = Depends(get_db)
+):
+    """Generate Terraform code for a recommendation and persist it in the DB."""
+    rec = db.query(Recommendation).filter_by(id=rec_id).first()
+    if not rec:
+        raise HTTPException(status_code=404, detail="Recommendation not found")
+
+    # If already generated, return cached value — button stays frozen
+    if rec.terraform_code:
+        return {"terraform_code": rec.terraform_code, "cached": True}
+
+    messages = [
+        {
+            "role": "system",
+            "content": "You are a cloud infrastructure expert. Generate Terraform HCL code to implement the requested action. Output ONLY the raw Terraform code (no markdown formatting, no backticks, no explanations)."
+        },
+        {
+            "role": "user",
+            "content": f"Action Type: {getattr(rec, 'action_type', '')}\nTitle: {rec.title}\nDescription: {rec.description}\nPayload: {getattr(rec, 'payload', {})}"
+        }
+    ]
+
+    try:
+        resp = mistral_service.chat(messages, tier="efficient", max_tokens=1500)
+        code = resp.get("content", "").strip()
+        # Clean up markdown formatting if the LLM includes it despite instructions
+        if code.startswith("```terraform"):
+            code = code[12:]
+        elif code.startswith("```hcl"):
+            code = code[6:]
+        elif code.startswith("```"):
+            code = code[3:]
+        if code.endswith("```"):
+            code = code[:-3]
+        code = code.strip()
+
+        # Persist to DB
+        rec.terraform_code = code
+        db.commit()
+
+        return {"terraform_code": code, "cached": False}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

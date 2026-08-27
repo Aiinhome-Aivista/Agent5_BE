@@ -37,7 +37,7 @@ OUTPUT — STRICT JSON SCHEMA, no markdown, no commentary:
 {
   "title": "Short action title (max 100 chars)",
   "description": "1-3 sentence description of the issue and proposed fix",
-  "action_type": "right_size | stop_idle | schedule_shift | storage_tier | autosuspend | other",
+  "action_type": "right_size | stop_idle | delete | schedule_shift | storage_tier | autosuspend | other",
   "risk_class": "low | medium | high",
   "estimated_monthly_savings_usd": <number>,
   "estimated_latency_improvement_pct": <number, 0 if N/A>,
@@ -49,7 +49,7 @@ OUTPUT — STRICT JSON SCHEMA, no markdown, no commentary:
 
 RULES:
 - Be conservative on savings estimates. Cite the metric values you used.
-- risk_class HIGH if the action touches prod, modifies schemas, or is irreversible.
+- risk_class HIGH if the action touches prod, modifies schemas, is irreversible, or if the action_type is 'delete' (mandatory for human approval).
 - risk_class LOW only for dev/test idle stops or storage tier moves with built-in lifecycle.
 - If insufficient evidence, set confidence_score < 0.5 and explain in rationale.
 """

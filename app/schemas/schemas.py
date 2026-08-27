@@ -79,6 +79,8 @@ class AnomalyOut(BaseModel):
     deviation_pct: Optional[float]
     detected_at: datetime
     resolved_at: Optional[datetime]
+    jira_issue_key: Optional[str] = None
+    jira_issue_url: Optional[str] = None
 
 
 # --------- Recommendations ---------
@@ -108,6 +110,8 @@ class RecommendationOut(BaseModel):
     created_at: datetime
     approved_at: Optional[datetime]
     executed_at: Optional[datetime]
+    terraform_code: Optional[str] = None
+    payload: Optional[Dict[str, Any]] = None
 
 
 class RecommendationDecision(BaseModel):

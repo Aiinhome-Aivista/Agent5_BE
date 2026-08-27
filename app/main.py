@@ -21,6 +21,7 @@ from app.routers import (
     rules,
     databricks,
 )
+from app.routers import jira as jira_router
 
 # Configure loguru
 logger.remove()
@@ -99,6 +100,7 @@ app.include_router(login.router)
 app.include_router(upload.router)
 app.include_router(rules.router)
 app.include_router(databricks.router)
+app.include_router(jira_router.router)
 
 
 @app.get("/")

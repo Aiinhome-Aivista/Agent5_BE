@@ -163,6 +163,13 @@ class ActionExecutorAgent:
                     region=payload.get("region", settings.AWS_DEFAULT_REGION),
                     dry_run=dry_run,
                 )
+            if atype == "delete":
+                return aws.delete_resource(
+                    resource_id=payload.get("instance_id") or rec.resource_id,
+                    resource_type=rec.resource_type,
+                    region=payload.get("region", settings.AWS_DEFAULT_REGION),
+                    dry_run=dry_run,
+                )
 
         if provider == "azure":
             azure = self._resolve_azure(rec.account_id)
@@ -177,6 +184,11 @@ class ActionExecutorAgent:
                     resource_group=payload.get("resource_group", ""),
                     vm_name=payload.get("vm_name", ""),
                     new_size=payload.get("new_size", "Standard_B2s"),
+                    dry_run=dry_run,
+                )
+            if atype == "delete":
+                return azure.delete_resource(
+                    resource_id=rec.resource_id,
                     dry_run=dry_run,
                 )
 
