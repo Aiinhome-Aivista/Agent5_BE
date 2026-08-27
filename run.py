@@ -4,7 +4,7 @@ import os
 import uvicorn
 
 # Custom port from environment variable-----------------------------------------
-PORT = int(os.getenv("PORT", 3026))
+PORT = int(os.getenv("PORT", 3004))
 
 if __name__ == "__main__":
     uvicorn.run(
