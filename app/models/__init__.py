@@ -5,6 +5,7 @@ from app.models.chat_history import ChatSession, ChatMessage
 from app.models.cloud_account import CloudAccount
 from app.models.scan_run import ScanRun
 from app.models.user import User
+from app.models.jira_config import JiraConfig
 
 __all__ = [
     "Recommendation",
@@ -17,4 +18,5 @@ __all__ = [
     "CloudAccount",
     "ScanRun",
     "User",
+    "JiraConfig",
 ]

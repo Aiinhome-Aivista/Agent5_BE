@@ -79,6 +79,8 @@ class AnomalyOut(BaseModel):
     deviation_pct: Optional[float]
     detected_at: datetime
     resolved_at: Optional[datetime]
+    jira_issue_key: Optional[str] = None
+    jira_issue_url: Optional[str] = None
 
 
 # --------- Recommendations ---------
