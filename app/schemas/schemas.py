@@ -108,6 +108,8 @@ class RecommendationOut(BaseModel):
     created_at: datetime
     approved_at: Optional[datetime]
     executed_at: Optional[datetime]
+    terraform_code: Optional[str] = None
+    payload: Optional[Dict[str, Any]] = None
 
 
 class RecommendationDecision(BaseModel):

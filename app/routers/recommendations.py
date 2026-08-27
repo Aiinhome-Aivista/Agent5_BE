@@ -416,16 +416,21 @@ def execute_recommendation(
             detail=str(e)
         )
 
+
 @router.post("/{rec_id}/terraform")
 def generate_terraform(
     rec_id: int,
     db: Session = Depends(get_db)
 ):
-    """Generate Terraform code for a recommendation."""
+    """Generate Terraform code for a recommendation and persist it in the DB."""
     rec = db.query(Recommendation).filter_by(id=rec_id).first()
     if not rec:
         raise HTTPException(status_code=404, detail="Recommendation not found")
-        
+
+    # If already generated, return cached value — button stays frozen
+    if rec.terraform_code:
+        return {"terraform_code": rec.terraform_code, "cached": True}
+
     messages = [
         {
             "role": "system",
@@ -436,7 +441,7 @@ def generate_terraform(
             "content": f"Action Type: {getattr(rec, 'action_type', '')}\nTitle: {rec.title}\nDescription: {rec.description}\nPayload: {getattr(rec, 'payload', {})}"
         }
     ]
-    
+
     try:
         resp = mistral_service.chat(messages, tier="efficient", max_tokens=1500)
         code = resp.get("content", "").strip()
@@ -449,6 +454,12 @@ def generate_terraform(
             code = code[3:]
         if code.endswith("```"):
             code = code[:-3]
-        return {"terraform_code": code.strip()}
+        code = code.strip()
+
+        # Persist to DB
+        rec.terraform_code = code
+        db.commit()
+
+        return {"terraform_code": code, "cached": False}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

@@ -27,6 +27,7 @@ class Recommendation(Base):
     source_anomaly_id = Column(Integer, nullable=True)
     rationale = Column(Text, nullable=True)  # LLM rationale + citations
     payload = Column(JSON, nullable=True)  # Action params
+    terraform_code = Column(Text, nullable=True)  # Generated Terraform HCL code
 
     # ---- Azure resource grouping (displayed in UI per-recommendation) ----
     resource_group_name = Column(String(255), nullable=True, index=True)
