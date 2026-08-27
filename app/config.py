@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     APP_NAME: str = "Platform Optimization Agent"
     APP_ENV: str = "development"
     DEBUG: bool = True
-    API_PORT: int = 3026
+    API_PORT: int = 8000
     CORS_ORIGINS: List[str] = ["http://localhost:3000", "http://localhost:5173","http://localhost:5176","http://187.127.163.17:5176"]
 
     # ----- Secrets (used to encrypt cloud credentials at rest) -----
