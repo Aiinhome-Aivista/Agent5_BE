@@ -263,6 +263,31 @@ class AWSService:
         return {"success": True, "dry_run": False, "new_type": new_type,
                 "request_id": resp["ResponseMetadata"]["RequestId"]}
 
+    @_RETRY
+    def delete_resource(
+        self, resource_id: str, resource_type: str, region: str, dry_run: bool = True
+    ) -> Dict[str, Any]:
+        """Delete an AWS resource based on its type."""
+        if dry_run:
+            return {"success": True, "dry_run": True, "message": f"Would delete {resource_type} {resource_id}"}
+        
+        try:
+            if resource_type == "ec2":
+                ec2 = self.client("ec2", region=region)
+                resp = ec2.terminate_instances(InstanceIds=[resource_id], DryRun=dry_run)
+                return {"success": True, "dry_run": False, "message": f"Terminated EC2 instance {resource_id}"}
+            elif resource_type == "rds":
+                rds = self.client("rds", region=region)
+                rds.delete_db_instance(DBInstanceIdentifier=resource_id, SkipFinalSnapshot=True)
+                return {"success": True, "dry_run": False, "message": f"Deleted RDS instance {resource_id}"}
+            else:
+                return {"success": False, "dry_run": False, "message": f"Unsupported AWS resource_type for deletion: {resource_type}"}
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "DryRunOperation":
+                return {"success": True, "dry_run": True, "message": "Dry-run validated"}
+            logger.exception(f"Failed to delete {resource_id}")
+            return {"success": False, "dry_run": False, "message": str(e)}
+
     # ---------- helpers ----------
     def scan_regions(self) -> List[str]:
         return settings.aws_regions_list

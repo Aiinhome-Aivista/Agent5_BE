@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
+import re
 from typing import Any, Dict, List, Optional
 
 import requests
@@ -358,6 +359,37 @@ class AzureService:
         except Exception as e:
             logger.warning(f"list_databricks_workspaces failed: {e}")
         return out
+
+    @_RETRY
+    def delete_resource(self, resource_id: str, dry_run: bool = False) -> Dict[str, Any]:
+        """Delete an Azure resource by its ARM ID."""
+        if dry_run:
+            return {"success": True, "dry_run": True, "message": f"Would delete resource {resource_id}"}
+        
+        try:
+            rmc = self._resource()
+            api_version = "2021-04-01"
+            match = re.search(r'/providers/([^/]+)/([^/]+)/', resource_id, re.IGNORECASE)
+            if match:
+                provider_ns = match.group(1)
+                res_type = match.group(2)
+                try:
+                    provider = rmc.providers.get(provider_ns)
+                    for rt in provider.resource_types:
+                        if rt.resource_type.lower() == res_type.lower():
+                            if rt.api_versions:
+                                api_version = rt.api_versions[0]
+                            break
+                except Exception:
+                    pass
+            
+            poller = rmc.resources.begin_delete_by_id(resource_id, api_version)
+            poller.result()
+            
+            return {"success": True, "dry_run": False, "message": f"Deleted resource {resource_id}"}
+        except Exception as e:
+            logger.exception(f"Failed to delete {resource_id}")
+            return {"success": False, "dry_run": False, "message": str(e)}
 
     def _databricks_auth_headers(self, workspace_resource_id: str) -> Dict[str, str]:
         """
