@@ -50,6 +50,7 @@ class TelemetryOut(BaseModel):
     cpu_avg_pct: Optional[float]
     cpu_max_pct: Optional[float]
     memory_avg_pct: Optional[float]
+    extra_metrics: Optional[Dict[str, Any]] = None
     window_start: datetime
     window_end: datetime
 

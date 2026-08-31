@@ -206,6 +206,7 @@ class TelemetryAgent:
                     "microsoft.containerservice/managedclusters": "aks_cluster",
                     "microsoft.documentdb/databaseaccounts": "cosmos_db",
                     "microsoft.keyvault/vaults": "key_vault",
+                    "microsoft.databricks/workspaces": "databricks_workspace",
                 }.get(rtype, rtype.split("/")[-1] if "/" in rtype else "other")
 
                 snap = TelemetrySnapshot(
